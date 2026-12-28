@@ -509,8 +509,29 @@ pub fn parse_bluetoothctl_output(stdout: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn strip_ansi_sequences(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            output.push(ch);
+        }
+    }
+
+    output
+}
+
 pub fn parse_bluetoothctl_device_line(line: &str) -> Option<(String, String)> {
-    let trimmed = line.trim();
+    let cleaned = strip_ansi_sequences(line);
+    let trimmed = cleaned.trim();
     let remainder = trimmed.strip_prefix("Device ")?;
     let mut parts = remainder.splitn(2, ' ');
     let mac = parts.next()?.trim().to_string();
@@ -554,4 +575,30 @@ pub fn parse_sdptool_rfcomm_channel(output: &str) -> Option<u8> {
     }
 
     spp_channel.or(fallback_channel)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_bluetoothctl_output;
+
+    #[test]
+    fn parses_ansi_colored_bluetoothctl_output() {
+        let output = concat!(
+            "Device 11:22:33:44:55:66 UGREEN Studio\n",
+            "\x1b[1;30mDevice AA:BB:CC:DD:EE:FF UGREEN Studio Max2\x1b[0m\n",
+        );
+        assert_eq!(
+            parse_bluetoothctl_output(output),
+            vec![
+                (
+                    "11:22:33:44:55:66".to_string(),
+                    "UGREEN Studio".to_string()
+                ),
+                (
+                    "AA:BB:CC:DD:EE:FF".to_string(),
+                    "UGREEN Studio Max2".to_string()
+                )
+            ]
+        );
+    }
 }
